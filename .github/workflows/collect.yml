@@ -1,0 +1,38 @@
+name: Collect air quality data
+
+on:
+  schedule:
+    - cron: "10 * * * *"   # every hour at minute 10 (UTC)
+  workflow_dispatch:        # allows a manual run from the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests python-dotenv
+
+      - name: Collect readings
+        run: python src/collect.py
+        env:
+          WAQI_TOKEN: ${{ secrets.WAQI_TOKEN }}
+
+      - name: Commit new data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/raw/waqi_readings.csv
+          git diff --cached --quiet || (git commit -m "chore: update WAQI readings" && git push)
