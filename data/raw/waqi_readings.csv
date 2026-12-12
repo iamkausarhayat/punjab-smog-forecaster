@@ -261,3 +261,5 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2026-12-12T19:30:33Z,rawalpindi,arid_university,A576613,2026-12-12T18:00:00Z,363,185,363
 2026-12-12T19:30:33Z,islamabad,faisal_avenue,A521242,2026-12-12T19:24:01Z,193,193,108
 2026-12-12T19:30:33Z,islamabad,street_76,A520123,2026-12-12T19:23:07Z,146,146,56
+2026-12-12T19:41:32Z,islamabad,faisal_avenue,A521242,2026-12-12T19:31:30Z,207,207,119
+2026-12-12T19:41:32Z,islamabad,street_76,A520123,2026-12-12T19:30:38Z,151,151,58
