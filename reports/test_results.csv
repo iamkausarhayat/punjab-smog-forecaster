@@ -1,0 +1,7 @@
+horizon,model,MAE,RMSE,R2,MAE_high,bias_high
+6h,best_baseline,33.3,45.34,0.54,48.79,-28.75
+6h,lightgbm,15.83,23.81,0.87,27.16,-8.07
+24h,best_baseline,24.14,38.93,0.66,42.09,-9.39
+24h,lightgbm,18.2,28.35,0.82,31.72,-8.15
+48h,best_baseline,29.19,46.8,0.51,49.56,-13.75
+48h,lightgbm,20.12,31.13,0.78,34.57,-12.19

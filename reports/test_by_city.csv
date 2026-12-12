@@ -1,0 +1,13 @@
+horizon,city,abs_err_base,abs_err_model
+6,faisalabad,56.6,27.48
+6,islamabad,19.65,8.97
+6,lahore,37.29,17.89
+6,rawalpindi,19.65,8.99
+24,faisalabad,45.79,33.18
+24,islamabad,10.44,9.05
+24,lahore,29.89,21.46
+24,rawalpindi,10.44,9.12
+48,faisalabad,53.47,36.02
+48,islamabad,12.43,9.68
+48,lahore,38.42,25.0
+48,rawalpindi,12.43,9.78
