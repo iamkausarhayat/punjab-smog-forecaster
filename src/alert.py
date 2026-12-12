@@ -2,7 +2,8 @@
 
 Reads data/forecasts/latest_forecast.csv (written by forecast.py) and posts one
 message. Values are on the CAMS model scale (proxy), so the message says
-"model estimate".
+"model estimate". The label at the end of each line is the worst level reached
+by "now" or any of the forecasts, not the level of one particular hour.
 
 Environment variables (from .env locally, from GitHub secrets in Actions):
     TELEGRAM_BOT_TOKEN   token from @BotFather
@@ -21,13 +22,17 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from fetch_openmeteo_history import CITIES
+
 ROOT = Path(__file__).resolve().parent.parent
 LATEST_PATH = ROOT / "data" / "forecasts" / "latest_forecast.csv"
 DASHBOARD_URL = "https://punjab-smog-forecaster-4yp58kr7vz63lm7xmwdvzz.streamlit.app"
 MAX_AGE_HOURS = 6  # refuse to send a forecast that is older than this
+HORIZONS = [6, 24, 48]
 
-# (upper limit in ug/m3, name, marker). US EPA PM2.5 categories (2024 revision);
-# keep in sync with dashboard/app.py and verify against the EPA website.
+# (upper limit in ug/m3, name, marker). US EPA PM2.5 categories (2024 revision,
+# effective May 2024), checked against the EPA AQI fact sheet. Keep in sync with
+# dashboard/app.py.
 LEVELS = [
     (9.0, "Good", "🟢"),
     (35.4, "Moderate", "🟡"),
@@ -47,14 +52,15 @@ def level_for(value):
 
 
 def build_message():
-    """Build the text of the daily message, or exit if the data is stale."""
+    """Build the text of the daily message, or exit if the data is stale or empty."""
     df = pd.read_csv(LATEST_PATH)
     df["issued_at_utc"] = pd.to_datetime(df["issued_at_utc"], utc=True)
-    issued = df["issued_at_utc"].iloc[0]
+    issued = df["issued_at_utc"].max()
 
     age = pd.Timestamp.now(tz="UTC") - issued
     if age > pd.Timedelta(hours=MAX_AGE_HOURS):
         sys.exit(f"Forecast is {age} old (limit {MAX_AGE_HOURS}h). Not sending.")
+    df = df[df["issued_at_utc"] == issued]  # use one run only
 
     local = issued.tz_convert("Asia/Karachi")
     lines = [
@@ -62,19 +68,32 @@ def build_message():
         f"Model estimate issued {local:%d %b, %I:%M %p} Pakistan time",
         "",
     ]
-    for city, g in df.groupby("city"):
-        g = g.sort_values("horizon_h")
-        now = g["persistence_pm25"].iloc[0]
+
+    missing = []
+    for city in CITIES:
+        g = df[df["city"] == city]
         values = dict(zip(g["horizon_h"], g["lgbm_pm25"]))
-        name, marker = level_for(max(values.values()))
+        if g.empty or any(h not in values for h in HORIZONS):
+            missing.append(city.title())
+            continue
+        now = max(0.0, float(g["persistence_pm25"].iloc[0]))
+        ahead = {h: max(0.0, float(values[h])) for h in HORIZONS}
+        peak_name, marker = level_for(max([now, *ahead.values()]))
         lines.append(
-            f"{marker} {city.title()}: now {now:.0f} | 6h {values[6]:.0f} | "
-            f"24h {values[24]:.0f} | 48h {values[48]:.0f} ({name})"
+            f"{marker} {city.title()}: now {now:.0f} | 6h {ahead[6]:.0f} | "
+            f"24h {ahead[24]:.0f} | 48h {ahead[48]:.0f} (peak: {peak_name})"
         )
+
+    if len(missing) == len(CITIES):
+        sys.exit("No complete forecast for any city. Not sending.")
+    if missing:
+        lines.append(f"No forecast available for: {', '.join(missing)}")
+
     lines += [
         "",
-        "These are computer-model estimates, not sensor readings. "
-        "Not for medical decisions.",
+        "Computer-model estimates, not sensor readings. Not for medical decisions.",
+        "Colours use the EPA 24-hour scale on single-hour values, and the model "
+        "tends to under-estimate the worst smog hours.",
         f"Details and explanation: {DASHBOARD_URL}",
     ]
     return "\n".join(lines)
@@ -96,7 +115,11 @@ def send(text):
         # Do not print the exception: its text can contain the URL with the token.
         sys.exit(f"Telegram request failed ({type(exc).__name__}).")
     if not r.ok:
-        sys.exit(f"Telegram error {r.status_code}: {r.json().get('description')}")
+        try:
+            detail = r.json().get("description")
+        except ValueError:
+            detail = r.text[:200]
+        sys.exit(f"Telegram error {r.status_code}: {detail}")
     print("Message sent.")
 
 
