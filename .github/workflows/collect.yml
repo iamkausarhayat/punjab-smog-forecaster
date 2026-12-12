@@ -2,14 +2,14 @@ name: Collect air quality data
 
 on:
   schedule:
-    - cron: "10 * * * *"   # every hour at minute 10 (UTC)
-  workflow_dispatch:        # allows a manual run from the Actions tab
+    - cron: "10 * * * *"   # backup only; cron-job.org is the main trigger
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: collect
+  group: data-commit
   cancel-in-progress: false
 
 jobs:
@@ -35,4 +35,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/raw/waqi_readings.csv
-          git diff --cached --quiet || (git commit -m "chore: update WAQI readings" && git push)
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update WAQI readings"
+            git pull --rebase
+            git push
+          fi
