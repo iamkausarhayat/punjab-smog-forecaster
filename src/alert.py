@@ -51,6 +51,14 @@ def level_for(value):
     return LEVELS[-1][1:]
 
 
+def clock(ts):
+    """Format a UTC timestamp as e.g. 'Sat 7 PM' in Pakistan time."""
+    local = ts.tz_convert("Asia/Karachi")
+    hour = local.hour % 12 or 12
+    suffix = "AM" if local.hour < 12 else "PM"
+    return f"{local:%a} {hour} {suffix}"
+
+
 def build_message():
     """Build the text of the daily message, or exit if the data is stale or empty."""
     df = pd.read_csv(LATEST_PATH)
@@ -63,9 +71,13 @@ def build_message():
     df = df[df["issued_at_utc"] == issued]  # use one run only
 
     local = issued.tz_convert("Asia/Karachi")
+    hours_line = "Hours: " + " | ".join(
+        f"+{h}h = {clock(issued + pd.Timedelta(hours=h))}" for h in HORIZONS
+    )
     lines = [
         "Punjab smog forecast (PM2.5 in ug/m3)",
         f"Model estimate issued {local:%d %b, %I:%M %p} Pakistan time",
+        hours_line,
         "",
     ]
 
