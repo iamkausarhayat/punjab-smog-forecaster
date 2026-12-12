@@ -222,3 +222,4 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 data/raw/openmeteo_history.parquet
+data/processed/*.parquet
