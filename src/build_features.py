@@ -69,7 +69,23 @@ def build_city(city, g):
     out["hour_cos"] = np.cos(2 * np.pi * local.hour / 24)
     out["month_sin"] = np.sin(2 * np.pi * local.month / 12)
     out["month_cos"] = np.cos(2 * np.pi * local.month / 12)
-
+    # Weather at the target hour (in production this comes from a forecast API).
+    # In this proxy setup it is the actual weather, i.e. a "perfect forecast".
+    future_cols = [
+        "temperature_2m",
+        "relative_humidity_2m",
+        "wind_speed_10m",
+        "surface_pressure",
+        "boundary_layer_height",
+        "precipitation",
+        "cloud_cover",
+    ]
+    for h in HORIZONS:
+        for col in future_cols:
+            out[f"wx_{col}_in_{h}h"] = g[col].shift(-h)
+        future_rad = np.deg2rad(g["wind_direction_10m"].shift(-h))
+        out[f"wx_wind_dir_sin_in_{h}h"] = np.sin(future_rad)
+        out[f"wx_wind_dir_cos_in_{h}h"] = np.cos(future_rad)
     # Targets: PM2.5 in the future (shift(-n) looks forwards)
     for h in HORIZONS:
         out[f"target_{h}h"] = y.shift(-h)

@@ -1,0 +1,10 @@
+horizon,model,MAE,RMSE,R2,MAE_high,gap_to_persistence
+6h,best_baseline,31.66,45.82,0.57,51.29,
+6h,lgbm_no_future_wx,20.78,32.26,0.79,39.15,33.29
+6h,lgbm_future_wx,20.14,31.6,0.8,38.16,31.55
+24h,best_baseline,26.72,43.47,0.62,48.42,
+24h,lgbm_no_future_wx,25.5,40.8,0.66,48.42,15.33
+24h,lgbm_future_wx,22.37,36.36,0.73,43.59,18.96
+48h,best_baseline,34.53,54.79,0.39,60.44,
+48h,lgbm_no_future_wx,29.93,46.34,0.56,57.18,19.77
+48h,lgbm_future_wx,25.33,39.57,0.68,48.14,24.81
