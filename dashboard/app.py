@@ -153,7 +153,7 @@ chart = (
     )
     .properties(height=320)
 )
-st.altair_chart(chart, use_container_width=True)
+st.altair_chart(chart, width="stretch")
 st.caption(
     "The first dot is the estimate for right now. The other dots are the forecasts for "
     "6, 24 and 48 hours ahead. The lines between the dots only connect them."
