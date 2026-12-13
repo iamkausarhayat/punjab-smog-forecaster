@@ -1,217 +1,310 @@
-"""Punjab Smog Forecaster: a dashboard that explains air quality in plain language.
+"""Punjab Smog Forecaster: an easy-to-read air quality dashboard.
 
-Reads the forecast files that the GitHub Actions bot commits to the repository.
-Values are on the CAMS model scale (proxy), not calibrated sensor readings.
+Main view: real sensor readings (AQI) collected every 30 minutes from WAQI.
+Forecast view: experimental model trend (better / same / worse), because the model
+works on a different scale (CAMS ug/m3) than the sensors (AQI).
+
+Photos: put level1.jpg ... level6.jpg in dashboard/images/ (level1 = clear sky,
+level6 = thickest smog). If a photo is missing, a drawn skyline is shown instead.
 """
 
-import altair as alt
+import base64
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
-BASE = "https://raw.githubusercontent.com/iamkausarhayat/punjab-smog-forecaster/main/data/forecasts"
-LATEST_URL = f"{BASE}/latest_forecast.csv"
+BASE = "https://raw.githubusercontent.com/iamkausarhayat/punjab-smog-forecaster/main/data"
+LATEST_URL = f"{BASE}/forecasts/latest_forecast.csv"
+SENSOR_URL = f"{BASE}/raw/waqi_readings.csv"
+MAX_SENSOR_AGE_H = 6  # ignore sensor readings older than this
+CITY_ORDER = ["Lahore", "Rawalpindi", "Islamabad", "Faisalabad"]
+IMG_DIR = Path(__file__).resolve().parent / "images"
 
-# (upper limit in ug/m3, name, colour, advice). Based on the US EPA PM2.5 categories
-# (2024 revision). Verify against the EPA website before publishing.
+# Standard AQI categories (0-500 scale). "sky_*" and "haze" drive the fallback drawing.
 LEVELS = [
-    (9.0, "Good", "#2e9e5b", "Air is clean. Enjoy outdoor activities."),
-    (35.4, "Moderate", "#c9a000", "Acceptable. Very sensitive people may feel mild effects."),
-    (55.4, "Unhealthy for sensitive groups", "#e07b00",
-     "Children, elderly and people with asthma or heart problems should limit time outside."),
-    (125.4, "Unhealthy", "#d63b3b",
-     "Everyone should reduce long outdoor activity. A mask (N95) helps outside."),
-    (225.4, "Very unhealthy", "#8f3f97",
-     "Avoid outdoor activity. Keep windows closed. Wear an N95 mask if you must go out."),
-    (float("inf"), "Hazardous", "#7e0023",
-     "Stay indoors. Avoid any outdoor exercise. Wear an N95 mask if you must go out."),
+    dict(upper=50, name="Good", simple="Clean air", urdu="Hawa saaf hai",
+         colour="#2e9e5b", fg="#ffffff", sky_top="#3f9ddf", sky_bottom="#c4e8ff", haze=0.0,
+         advice="Air is clean. Enjoy your day outside.",
+         outdoor="Fine for everyone", mask="Not needed", windows="Keep open"),
+    dict(upper=100, name="Moderate", simple="Acceptable air", urdu="Hawa theek hai",
+         colour="#e0b400", fg="#222222", sky_top="#68acd6", sky_bottom="#dcecf3", haze=0.12,
+         advice="Fine for most people. Very sensitive people may feel mild discomfort.",
+         outdoor="Fine for most", mask="Not needed", windows="Open is OK"),
+    dict(upper=150, name="Unhealthy for sensitive groups", simple="Bad for sensitive people",
+         urdu="Bacho, boorhon aur dama walon ke liye kharab",
+         colour="#e07b00", fg="#ffffff", sky_top="#8fb0c4", sky_bottom="#e6d9b8", haze=0.3,
+         advice="Children, elderly people and people with asthma or heart problems should limit time outside.",
+         outdoor="Limit if sensitive", mask="Sensitive people: yes", windows="Open briefly"),
+    dict(upper=200, name="Unhealthy", simple="Bad air", urdu="Hawa kharab hai",
+         colour="#d63b3b", fg="#ffffff", sky_top="#b59a78", sky_bottom="#d8bf94", haze=0.5,
+         advice="Everyone should reduce long time outdoors. An N95 mask helps outside.",
+         outdoor="Keep it short", mask="N95 advised", windows="Keep closed"),
+    dict(upper=300, name="Very unhealthy", simple="Very bad air", urdu="Hawa bohat kharab hai",
+         colour="#8f3f97", fg="#ffffff", sky_top="#8a6a5a", sky_bottom="#b9987a", haze=0.7,
+         advice="Avoid outdoor activity and keep windows closed. Wear an N95 mask if you must go out.",
+         outdoor="Avoid", mask="N95 needed", windows="Closed"),
+    dict(upper=float("inf"), name="Hazardous", simple="Dangerous air", urdu="Hawa khatarnak hai",
+         colour="#7e0023", fg="#ffffff", sky_top="#5a4038", sky_bottom="#8a6a52", haze=0.85,
+         advice="Stay indoors and do not exercise outside. Wear an N95 mask if you must go out.",
+         outdoor="Stay indoors", mask="N95 a must", windows="Closed"),
 ]
 
 st.set_page_config(page_title="Punjab Smog Forecaster", layout="wide")
 
 
+def h(text):
+    """Join an HTML block into one line so Markdown does not treat it as code."""
+    return "".join(line.strip() for line in text.splitlines())
+
+
+def level_for(aqi):
+    for level in LEVELS:
+        if aqi <= level["upper"]:
+            return level
+    return LEVELS[-1]
+
+
+@st.cache_data
+def photo_uri(path_str):
+    """Read a photo and return it as an inline data URI."""
+    path = Path(path_str)
+    mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()
+
+
+def media_html(level):
+    """Real photo for this air level; falls back to the drawn skyline."""
+    number = LEVELS.index(level) + 1
+    for ext in ("jpg", "jpeg", "png"):
+        path = IMG_DIR / f"level{number}.{ext}"
+        if path.exists():
+            return (f"<img src='{photo_uri(str(path))}' "
+                    "style='display:block;width:100%;height:280px;object-fit:cover'>")
+    return scene(level)
+
+
 @st.cache_data(ttl=600)
-def load_latest():
-    """Download the latest forecast file (cached for 10 minutes)."""
+def load_sensors():
+    """Latest recent reading of every station."""
+    df = pd.read_csv(SENSOR_URL)
+    df["obs_time"] = pd.to_datetime(df["obs_time"], utc=True, errors="coerce")
+    df["pm25_aqi"] = pd.to_numeric(df["pm25_aqi"], errors="coerce")
+    df = df.dropna(subset=["obs_time", "pm25_aqi"])
+    cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=MAX_SENSOR_AGE_H)
+    df = df[df["obs_time"] >= cutoff]
+    return df.sort_values("obs_time").groupby("station_id", as_index=False).tail(1)
+
+
+@st.cache_data(ttl=600)
+def load_forecast():
     df = pd.read_csv(LATEST_URL)
     df["issued_at_utc"] = pd.to_datetime(df["issued_at_utc"], utc=True)
     df["target_time_utc"] = pd.to_datetime(df["target_time_utc"], utc=True)
     return df
 
 
-def level_for(value):
-    """Return (name, colour, advice) for a PM2.5 value."""
-    for upper, name, colour, advice in LEVELS:
-        if value <= upper:
-            return name, colour, advice
-    return LEVELS[-1][1:]
+def scene(level):
+    """Draw a city skyline that gets hazier as the air gets worse (fallback only)."""
+    haze = level["haze"]
+    sun_opacity = max(0.15, 1.0 - haze)
+    blur = 1 + 8 * haze
+    far = [(40, 50, 70), (110, 40, 95), (170, 60, 60), (250, 45, 85), (320, 55, 65),
+           (400, 40, 100), (470, 60, 75), (550, 50, 90), (620, 45, 60), (690, 60, 80), (750, 40, 70)]
+    near = [(0, 70, 110), (90, 55, 140), (160, 80, 100), (260, 50, 125), (330, 70, 95),
+            (420, 60, 150), (500, 80, 105), (600, 55, 130), (675, 70, 100), (750, 50, 120)]
+    far_rects = "".join(f"<rect x='{x}' y='{200 - ht}' width='{w}' height='{ht}'/>" for x, w, ht in far)
+    near_rects = "".join(f"<rect x='{x}' y='{200 - ht}' width='{w}' height='{ht}'/>" for x, w, ht in near)
+    return h(f"""
+<svg viewBox="0 0 800 200" preserveAspectRatio="xMidYMid slice" style="display:block;width:100%;height:200px">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="{level['sky_top']}"/>
+<stop offset="1" stop-color="{level['sky_bottom']}"/>
+</linearGradient>
+<filter id="sunblur"><feGaussianBlur stdDeviation="{blur}"/></filter>
+</defs>
+<rect width="800" height="200" fill="url(#sky)"/>
+<circle cx="620" cy="55" r="26" fill="#fff4c2" opacity="{sun_opacity}" filter="url(#sunblur)"/>
+<g fill="#5c6b7a" opacity="0.65">{far_rects}</g>
+<rect width="800" height="200" fill="#cbb99a" opacity="{haze * 0.8}"/>
+<g fill="#2b3440">{near_rects}
+<path d="M 335 105 a 30 30 0 0 1 60 0 z"/>
+<rect x="325" y="60" width="8" height="45"/>
+<rect x="397" y="60" width="8" height="45"/>
+</g>
+<rect width="800" height="200" fill="#cbb99a" opacity="{haze * 0.45}"/>
+</svg>""")
 
 
-def badge(name, colour):
-    """Small coloured label."""
-    return (
-        f"<span style='background:{colour};color:white;padding:3px 10px;"
-        f"border-radius:12px;font-size:0.85rem;font-weight:600'>{name}</span>"
+def badge(text, level):
+    return (f"<span style='background:{level['colour']};color:{level['fg']};padding:4px 12px;"
+            f"border-radius:14px;font-weight:700;font-size:0.95rem'>{text}</span>")
+
+
+def hero(city, aqi, sensors, updated, worst_name, worst_aqi, level):
+    worst = ""
+    if worst_name and worst_aqi > aqi + 20:
+        worst = f"<div style='color:#bbb;margin-top:6px'>Worst area right now: {worst_name} (AQI {worst_aqi:.0f})</div>"
+    return h(f"""
+<div style="border-radius:18px;overflow:hidden;border:1px solid #333;background:#161616;color:#f2f2f2">
+{media_html(level)}
+<div style="padding:20px 24px;border-left:8px solid {level['colour']}">
+<div style="color:#aaa">Air quality in</div>
+<div style="font-size:2rem;font-weight:700">{city}</div>
+<div style="display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-top:4px">
+<span style="font-size:4.2rem;font-weight:800;color:{level['colour']};line-height:1">{aqi:.0f}</span>
+<span style="color:#aaa">AQI</span>
+{badge(level['simple'], level)}
+</div>
+<div style="font-size:1.1rem;margin-top:10px;font-weight:600">{level['urdu']}</div>
+<div style="font-size:1.05rem;margin-top:4px">{level['advice']}</div>
+{worst}
+<div style="color:#888;margin-top:10px;font-size:0.85rem">Average of {sensors} sensors. Latest reading {updated}. The photo is a typical example of this air level, not a live camera.</div>
+</div>
+</div>""")
+
+
+def tiles(level):
+    items = [("🚶", "Going outside", level["outdoor"]), ("😷", "Mask", level["mask"]),
+             ("🏠", "Windows", level["windows"])]
+    cells = "".join(
+        f"<div style='flex:1;min-width:150px;background:#1d1d1d;border:1px solid #333;border-radius:14px;"
+        f"padding:14px 16px;color:#f2f2f2'><div style='font-size:1.6rem'>{icon}</div>"
+        f"<div style='color:#aaa;font-size:0.85rem'>{title}</div>"
+        f"<div style='font-weight:700;font-size:1.05rem'>{text}</div></div>"
+        for icon, title, text in items
     )
+    return h(f"<div style='display:flex;gap:12px;flex-wrap:wrap;margin:14px 0'>{cells}</div>")
 
 
+def city_strip(summary, selected):
+    cells = ""
+    for city, row in summary.sort_values("aqi", ascending=False).iterrows():
+        lv = level_for(row["aqi"])
+        border = "2px solid #ffffff" if city == selected else "1px solid #333"
+        cells += (
+            f"<div style='flex:1;min-width:140px;background:#1d1d1d;border:{border};"
+            f"border-top:6px solid {lv['colour']};border-radius:12px;padding:10px 14px;color:#f2f2f2'>"
+            f"<div style='color:#aaa;font-size:0.85rem'>{city}</div>"
+            f"<div style='font-size:1.8rem;font-weight:800;color:{lv['colour']}'>{row['aqi']:.0f}</div>"
+            f"<div style='font-size:0.85rem'>{lv['simple']}</div></div>"
+        )
+    return h(f"<div style='display:flex;gap:12px;flex-wrap:wrap;margin:10px 0'>{cells}</div>")
+
+
+def trend_for(model, now):
+    ratio = model / max(now, 1.0)
+    pct = abs(ratio - 1) * 100
+    if ratio < 0.85:
+        return "⬇️", "Getting better", f"about {pct:.0f}% lower than now", "#2e9e5b"
+    if ratio > 1.15:
+        return "⬆️", "Getting worse", f"about {pct:.0f}% higher than now", "#d63b3b"
+    return "➡️", "About the same", "close to now", "#8a8a8a"
+
+
+def forecast_cards(city_df):
+    now_value = float(city_df["persistence_pm25"].iloc[0])
+    cells = ""
+    for _, row in city_df.sort_values("horizon_h").iterrows():
+        icon, word, detail, colour = trend_for(float(row["lgbm_pm25"]), now_value)
+        when = row["target_time_utc"].tz_convert("Asia/Karachi")
+        cells += (
+            f"<div style='flex:1;min-width:180px;background:#1d1d1d;border:1px solid #333;"
+            f"border-top:6px solid {colour};border-radius:14px;padding:14px 16px;color:#f2f2f2'>"
+            f"<div style='color:#aaa;font-size:0.85rem'>In {int(row['horizon_h'])} hours ({when:%a %I %p})</div>"
+            f"<div style='font-size:2rem'>{icon}</div>"
+            f"<div style='font-weight:800;font-size:1.2rem;color:{colour}'>{word}</div>"
+            f"<div style='color:#bbb;font-size:0.9rem'>{detail}</div></div>"
+        )
+    return h(f"<div style='display:flex;gap:12px;flex-wrap:wrap;margin:10px 0'>{cells}</div>")
+
+
+# ---------------------------------------------------------------- page
 st.title("Punjab Smog Forecaster")
-st.caption("What will the air be like in the next 2 days in Punjab's cities?")
-
-with st.container(border=True):
-    st.markdown(
-        "**What is PM2.5?** Tiny particles of dust, smoke and exhaust, about 30 times thinner "
-        "than a human hair. They are small enough to go deep into your lungs and can cause "
-        "coughing, eye irritation, asthma attacks and heart problems. In winter, smoke from "
-        "traffic, factories and crop burning gets trapped close to the ground. This is what "
-        "we call **smog**.\n\n"
-        "**The number you see is the amount of these particles in one cubic metre of air "
-        "(ug/m3).** Lower is better. The World Health Organization recommends staying under "
-        "**15 ug/m3** on an average day."
-    )
+st.caption("Is there smog in your city right now, and what will happen next?")
 
 try:
-    data = load_latest()
-except Exception as exc:  # network problem or file not published yet
-    st.error(f"Could not load the forecast file: {exc}")
+    sensors = load_sensors()
+except Exception:
+    sensors = pd.DataFrame()
+try:
+    forecast = load_forecast()
+except Exception:
+    forecast = pd.DataFrame()
+
+if sensors.empty and forecast.empty:
+    st.error("Data could not be loaded right now. Please try again in a few minutes.")
     st.stop()
 
-issued = data["issued_at_utc"].iloc[0]
-local = issued.tz_convert("Asia/Karachi")
-st.write(f"Forecast made on **{local:%d %b %Y, %I:%M %p}** (Pakistan time). It updates every hour.")
+summary = pd.DataFrame()
+worst_rows = pd.DataFrame()
+if not sensors.empty:
+    sensors = sensors.assign(city=sensors["city"].str.title())
+    summary = sensors.groupby("city").agg(
+        aqi=("pm25_aqi", "mean"), sensors=("station_id", "nunique"), updated=("obs_time", "max")
+    )
+    worst_rows = sensors.loc[sensors.groupby("city")["pm25_aqi"].idxmax()].set_index("city")
 
-city = st.selectbox("Choose your city", sorted(data["city"].unique()), format_func=str.title)
-city_df = data[data["city"] == city].sort_values("horizon_h")
-now_value = float(city_df["persistence_pm25"].iloc[0])
+all_cities = sorted(
+    set(summary.index) | set(forecast["city"].str.title() if not forecast.empty else []),
+    key=lambda c: CITY_ORDER.index(c) if c in CITY_ORDER else 99,
+)
+city = st.radio("City", all_cities, horizontal=True, label_visibility="collapsed")
 
-# Current level
-now_name, now_colour, now_advice = level_for(now_value)
-with st.container(border=True):
-    st.markdown(f"### Model estimate for now in {city.title()}")
+st.markdown("### Right now")
+if city in summary.index:
+    row = summary.loc[city]
+    level = level_for(row["aqi"])
+    worst = worst_rows.loc[city]
+    updated = row["updated"].tz_convert("Asia/Karachi").strftime("%d %b, %I:%M %p")
     st.markdown(
-        f"## {now_value:.0f} ug/m3 &nbsp; {badge(now_name, now_colour)}",
+        hero(city, row["aqi"], int(row["sensors"]), updated,
+             str(worst["station"]).replace("_", " ").title(), float(worst["pm25_aqi"]), level),
         unsafe_allow_html=True,
     )
-    st.write(now_advice)
-    st.caption(
-        "This is an estimate from a weather-and-atmosphere model, not a reading from a "
-        "sensor. Sensors in your city can show a different value."
-    )
+    st.markdown(tiles(level), unsafe_allow_html=True)
+    st.caption("AQI is a score from 0 to 500. Lower is better. Under 50 is clean air, above 150 is bad for everyone.")
+    st.markdown("##### All cities")
+    st.markdown(city_strip(summary, city), unsafe_allow_html=True)
+else:
+    st.info(f"No fresh sensor reading for {city} in the last {MAX_SENSOR_AGE_H} hours. "
+            "Sensors sometimes go offline. Please check again soon.")
 
-# One card per forecast horizon
-st.markdown("### What is coming")
-cols = st.columns(len(city_df))
-for col, (_, row) in zip(cols, city_df.iterrows()):
-    value = float(row["lgbm_pm25"])
-    name, colour, advice = level_for(value)
-    when = row["target_time_utc"].tz_convert("Asia/Karachi")
-    change = value - now_value
-    if abs(change) < 5:
-        trend = "About the same as now"
-    elif change < 0:
-        trend = f"Better than now ({abs(change):.0f} lower)"
-    else:
-        trend = f"Worse than now ({change:.0f} higher)"
-    with col.container(border=True):
-        st.markdown(f"**In {int(row['horizon_h'])} hours**")
-        st.caption(f"{when:%A, %I %p}")
-        st.markdown(f"## {value:.0f} ug/m3")
-        st.markdown(badge(name, colour), unsafe_allow_html=True)
-        st.write(trend)
-        st.caption(advice)
+st.markdown("### What will happen next? (experimental)")
+if not forecast.empty and city.lower() in set(forecast["city"]):
+    city_df = forecast[forecast["city"] == city.lower()]
+    issued = city_df["issued_at_utc"].iloc[0].tz_convert("Asia/Karachi")
+    st.markdown(forecast_cards(city_df), unsafe_allow_html=True)
+    st.caption(f"Computer-model forecast made on {issued:%d %b, %I:%M %p} (Pakistan time). "
+               "It shows the direction of change, not an exact number.")
+else:
+    st.info("Forecast is not available right now.")
 
-# Chart: "now" followed by the three forecast points
-st.markdown("### The next 48 hours")
-plot = pd.concat(
-    [
-        pd.DataFrame(
-            {"time": [issued], "Our model": [now_value], "CAMS (weather-model forecast)": [now_value]}
-        ),
-        city_df.rename(
-            columns={
-                "target_time_utc": "time",
-                "lgbm_pm25": "Our model",
-                "cams_pm25": "CAMS (weather-model forecast)",
-            }
-        )[["time", "Our model", "CAMS (weather-model forecast)"]],
-    ],
-    ignore_index=True,
-)
-plot["time"] = plot["time"].dt.tz_convert("Asia/Karachi").dt.tz_localize(None)
-long = plot.melt("time", var_name="Source", value_name="PM2.5")
-chart = (
-    alt.Chart(long)
-    .mark_line(point=alt.OverlayMarkDef(size=90))
-    .encode(
-        x=alt.X("time:T", title="Pakistan time"),
-        y=alt.Y("PM2.5:Q", title="PM2.5 (ug/m3)", scale=alt.Scale(zero=True)),
-        color=alt.Color("Source:N", title=None),
-        tooltip=[
-            alt.Tooltip("time:T", title="Time", format="%a %I %p"),
-            alt.Tooltip("Source:N"),
-            alt.Tooltip("PM2.5:Q", format=".0f"),
-        ],
-    )
-    .properties(height=320)
-)
-st.altair_chart(chart, width="stretch")
-st.caption(
-    "The first dot is the estimate for right now. The other dots are the forecasts for "
-    "6, 24 and 48 hours ahead. The lines between the dots only connect them."
-)
+if city in summary.index:
+    with st.expander("Show every sensor in this city"):
+        table = sensors[sensors["city"] == city][["station", "pm25_aqi", "obs_time"]].copy()
+        table["station"] = table["station"].str.replace("_", " ").str.title()
+        table["obs_time"] = table["obs_time"].dt.tz_convert("Asia/Karachi").dt.strftime("%d %b %I:%M %p")
+        table = table.rename(columns={"station": "Area", "pm25_aqi": "AQI", "obs_time": "Updated (Pakistan time)"})
+        st.dataframe(table.sort_values("AQI", ascending=False), hide_index=True)
 
-with st.expander("Level guide: what do the colours mean?"):
-    lower = 0.0
-    for upper, name, colour, advice in LEVELS:
-        label = f"{lower:.0f}+ ug/m3" if upper == float("inf") else f"{lower:.0f} to {upper:.0f} ug/m3"
-        st.markdown(f"{badge(name, colour)} &nbsp; **{label}**: {advice}", unsafe_allow_html=True)
-        lower = upper
-
-with st.expander("How does this forecast work?"):
+with st.expander("What is smog and PM2.5?"):
     st.markdown(
-        "1. **Collect:** every hour a program downloads current air quality and weather "
-        "(wind, humidity, temperature, how high the air can rise) from free public sources.\n"
-        "2. **Learn:** a machine-learning model (LightGBM) learned from four years of past "
-        "data how pollution changes with the weather. For example, still air with low "
-        "temperatures makes smog build up, and strong wind clears it.\n"
-        "3. **Predict:** every hour the model looks at today's data and the weather forecast "
-        "and predicts the PM2.5 for the next 6, 24 and 48 hours.\n"
-        "4. **Check:** every forecast is saved. When the time arrives, we compare it with what "
-        "really happened, so we can measure our mistakes honestly."
+        "PM2.5 means tiny particles of dust, smoke and exhaust, about 30 times thinner than a human hair. "
+        "They go deep into your lungs and can cause coughing, eye irritation, asthma attacks and heart problems. "
+        "In winter, smoke from traffic, factories and crop burning gets trapped close to the ground. "
+        "This is what we call smog. AQI turns the PM2.5 reading into one easy score."
     )
 
 with st.expander("How much can I trust this?"):
     st.markdown(
-        "**Please read this honestly.** This is an early version.\n\n"
-        "- The numbers come from a computer model of the atmosphere (CAMS), **not** from "
-        "air-quality sensors on the ground. Real sensors in your street may show higher or "
-        "lower values.\n"
-        "- In tests on past data, our model was 25% to 52% closer to the truth than simple "
-        "guesses like \"it will stay the same as now\". That test used the same kind of "
-        "model data, so it does not prove the same accuracy against real sensors.\n"
-        "- The model often **under-estimates the worst smog days**. On a bad day the real "
-        "air can be worse than what we show.\n"
-        "- Rawalpindi and Islamabad look almost identical because the source data for both "
-        "cities comes from the same grid cell.\n"
-        "- We are now collecting real sensor readings. Once we have enough, the forecast "
-        "will be calibrated against them and this page will say so.\n\n"
-        "**Do not use this page for medical decisions.** If you have a lung or heart "
-        "condition, follow your doctor's advice."
+        "- **The number at the top** comes from real air-quality sensors, collected every 30 minutes. "
+        "Sensors can be 1 to 3 hours behind and a few may be offline.\n"
+        "- **The forecast is experimental.** In our first live checks it was not yet better than the free "
+        "weather-model forecast, so treat it as a rough guide to the direction of change.\n"
+        "- This page is for information. It is not medical advice. If you have a lung or heart condition, "
+        "follow your doctor's advice."
     )
 
-with st.expander("Show the raw numbers"):
-    st.dataframe(
-        city_df[
-            ["horizon_h", "target_time_utc", "lgbm_pm25", "cams_pm25", "persistence_pm25"]
-        ].rename(
-            columns={
-                "horizon_h": "Hours ahead",
-                "target_time_utc": "Target time (UTC)",
-                "lgbm_pm25": "Our model",
-                "cams_pm25": "CAMS forecast",
-                "persistence_pm25": "Now (CAMS)",
-            }
-        ),
-        hide_index=True,
-    )
-
-st.caption("Data: Open-Meteo (CAMS atmospheric model) and WAQI sensors. Code: github.com/iamkausarhayat/punjab-smog-forecaster")
+st.caption("Data: WAQI sensors and Open-Meteo (CAMS model). Code: github.com/iamkausarhayat/punjab-smog-forecaster")
