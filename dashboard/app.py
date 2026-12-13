@@ -198,6 +198,7 @@ def badge(text, level):
 
 
 def hero(city, aqi, sensors, updated, worst_name, worst_aqi, level):
+    sensor_text = "Reading from 1 sensor" if sensors == 1 else f"Average of {sensors} sensors"
     worst = ""
     if worst_name and worst_aqi > aqi + 20:
         worst = f"<div style='color:#bbb;margin-top:6px'>Worst area right now: {worst_name} (AQI {worst_aqi:.0f})</div>"
@@ -215,7 +216,7 @@ def hero(city, aqi, sensors, updated, worst_name, worst_aqi, level):
 <div style="font-size:1.1rem;margin-top:10px;font-weight:600">{level['urdu']}</div>
 <div style="font-size:1.05rem;margin-top:4px">{level['advice']}</div>
 {worst}
-<div style="color:#888;margin-top:10px;font-size:0.85rem">Average of {sensors} sensors (WAQI network). Latest reading {updated}. The photo is a typical example of this air level, not a live camera.</div>
+<div style="color:#888;margin-top:10px;font-size:0.85rem">{sensor_text} (WAQI network). Latest reading {updated}. The photo is a typical example of this air level, not a live camera.</div>
 </div>
 </div>""")
 
@@ -329,7 +330,7 @@ if not sensors.empty:
 
 all_cities = sorted(
     set(summary.index) | set(forecast["city"].str.title() if not forecast.empty else []),
-    key=lambda c: CITY_ORDER.index(c) if c in CITY_ORDER else 99,
+    key=lambda c: (CITY_ORDER.index(c) if c in CITY_ORDER else 99, c),
 )
 city = st.radio("City", all_cities, horizontal=True, label_visibility="collapsed")
 
@@ -372,6 +373,8 @@ if not forecast.empty and city.lower() in set(forecast["city"]):
     st.markdown(forecast_cards(city_df), unsafe_allow_html=True)
     st.caption(f"Computer-model forecast made on {issued:%d %b, %I:%M %p} (Pakistan time). "
                "It shows the direction of change, not an exact number.")
+elif city not in CITY_ORDER:
+    st.info("The experimental forecast covers only Lahore, Rawalpindi, Islamabad and Faisalabad for now.")
 else:
     st.info("Forecast is not available right now.")
 

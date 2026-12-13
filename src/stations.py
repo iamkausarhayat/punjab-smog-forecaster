@@ -2,6 +2,9 @@
 
 Keys are city -> station name -> WAQI feed id.
 A negative uid such as -576556 becomes "A576556" in the feed API.
+
+The first four cities also have a model forecast. The other cities show
+sensor readings only (a city with one station shows that single sensor).
 """
 
 STATIONS = {
@@ -28,5 +31,31 @@ STATIONS = {
     "faisalabad": {
         "gcu": "A576601",
         "ntu": "A576625",
+    },
+    # Sensor-only cities (no forecast yet)
+    "gujranwala": {
+        "dc_office": "A576607",
+        "gcw": "A576589",
+    },
+    "sialkot": {
+        "dc_office": "A576619",
+    },
+    "sargodha": {
+        "bise": "A578257",
+    },
+    "jhang": {
+        "jhang": "A1700899",
+    },
+    "jhelum": {
+        "jhelum": "A1700890",
+    },
+    "vehari": {
+        "vehari": "A1700887",
+    },
+    "khanewal": {
+        "dc_office": "A576610",
+    },
+    "dera ghazi khan": {
+        "dc_office": "A576595",
     },
 }
