@@ -14,6 +14,7 @@ STATIONS = {
         "barki_road": "A576568",
         "dha_phase_6": "A576565",
         "kahna_nau": "A576562",
+        "naila_road": "A538468",
     },
     "rawalpindi": {
         "dc_office": "A576574",

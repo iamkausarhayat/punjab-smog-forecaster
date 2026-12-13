@@ -1,8 +1,7 @@
 """Punjab Smog Forecaster: an easy-to-read air quality dashboard.
 
-Main view: real sensor readings (AQI) collected every 30 minutes from WAQI.
-Forecast view: experimental model trend (better / same / worse), because the model
-works on a different scale (CAMS ug/m3) than the sensors (AQI).
+Main view: real sensor readings (AQI) collected every 30 minutes from the WAQI network.
+Extras: 24-hour history chart, area-by-area list, experimental forecast trend.
 
 Photos: put level1.jpg ... level6.jpg in dashboard/images/ (level1 = clear sky,
 level6 = thickest smog). If a photo is missing, a drawn skyline is shown instead.
@@ -11,6 +10,7 @@ level6 = thickest smog). If a photo is missing, a drawn skyline is shown instead
 import base64
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -18,6 +18,7 @@ BASE = "https://raw.githubusercontent.com/iamkausarhayat/punjab-smog-forecaster/
 LATEST_URL = f"{BASE}/forecasts/latest_forecast.csv"
 SENSOR_URL = f"{BASE}/raw/waqi_readings.csv"
 MAX_SENSOR_AGE_H = 6  # ignore sensor readings older than this
+STALE_AFTER_H = 3  # mark a reading as delayed after this many hours
 CITY_ORDER = ["Lahore", "Rawalpindi", "Islamabad", "Faisalabad"]
 IMG_DIR = Path(__file__).resolve().parent / "images"
 
@@ -85,15 +86,23 @@ def media_html(level):
 
 
 @st.cache_data(ttl=600)
-def load_sensors():
-    """Latest recent reading of every station."""
+def load_all_sensors():
+    """Every stored sensor reading (needed for the 24-hour history)."""
     df = pd.read_csv(SENSOR_URL)
     df["obs_time"] = pd.to_datetime(df["obs_time"], utc=True, errors="coerce")
     df["pm25_aqi"] = pd.to_numeric(df["pm25_aqi"], errors="coerce")
     df = df.dropna(subset=["obs_time", "pm25_aqi"])
+    df["city"] = df["city"].str.title()
+    return df
+
+
+def latest_per_station(df):
+    """Newest recent reading of every station."""
+    if df.empty:
+        return df
     cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=MAX_SENSOR_AGE_H)
-    df = df[df["obs_time"] >= cutoff]
-    return df.sort_values("obs_time").groupby("station_id", as_index=False).tail(1)
+    recent = df[df["obs_time"] >= cutoff]
+    return recent.sort_values("obs_time").groupby("station_id", as_index=False).tail(1)
 
 
 @st.cache_data(ttl=600)
@@ -102,6 +111,52 @@ def load_forecast():
     df["issued_at_utc"] = pd.to_datetime(df["issued_at_utc"], utc=True)
     df["target_time_utc"] = pd.to_datetime(df["target_time_utc"], utc=True)
     return df
+
+
+def history_series(all_data, city, hours=24):
+    """Hourly city average AQI for the last N hours (station average per hour first)."""
+    if all_data.empty:
+        return pd.Series(dtype=float)
+    cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=hours)
+    d = all_data[(all_data["city"] == city) & (all_data["obs_time"] >= cutoff)].copy()
+    if d.empty:
+        return pd.Series(dtype=float)
+    d["hour"] = d["obs_time"].dt.floor("h")
+    per_station = d.groupby(["hour", "station_id"])["pm25_aqi"].mean().reset_index()
+    return per_station.groupby("hour")["pm25_aqi"].mean()
+
+
+def history_chart(series):
+    """Line chart of the last 24 hours with coloured AQI bands behind it."""
+    data = series.rename("AQI").reset_index()
+    data["time"] = data["hour"].dt.tz_convert("Asia/Karachi").dt.tz_localize(None)
+    ymax = max(250.0, float(data["AQI"].max()) * 1.15)
+    scale = alt.Scale(domain=[0, ymax])
+    edges = [0, 50, 100, 150, 200, 300, 500]
+    bands = pd.DataFrame(
+        [{"low": lo, "high": hi, "colour": lv["colour"]}
+         for lo, hi, lv in zip(edges[:-1], edges[1:], LEVELS)]
+    )
+    shade = (
+        alt.Chart(bands)
+        .mark_rect(opacity=0.14, clip=True)
+        .encode(
+            y=alt.Y("low:Q", title="AQI", scale=scale),
+            y2="high:Q",
+            color=alt.Color("colour:N", scale=None, legend=None),
+        )
+    )
+    line = (
+        alt.Chart(data)
+        .mark_line(color="#f2f2f2", point=alt.OverlayMarkDef(color="#f2f2f2", size=50))
+        .encode(
+            x=alt.X("time:T", title="Pakistan time"),
+            y=alt.Y("AQI:Q", title="AQI", scale=scale),
+            tooltip=[alt.Tooltip("time:T", title="Time", format="%a %I %p"),
+                     alt.Tooltip("AQI:Q", format=".0f")],
+        )
+    )
+    return (shade + line).properties(height=280)
 
 
 def scene(level):
@@ -160,7 +215,7 @@ def hero(city, aqi, sensors, updated, worst_name, worst_aqi, level):
 <div style="font-size:1.1rem;margin-top:10px;font-weight:600">{level['urdu']}</div>
 <div style="font-size:1.05rem;margin-top:4px">{level['advice']}</div>
 {worst}
-<div style="color:#888;margin-top:10px;font-size:0.85rem">Average of {sensors} sensors. Latest reading {updated}. The photo is a typical example of this air level, not a live camera.</div>
+<div style="color:#888;margin-top:10px;font-size:0.85rem">Average of {sensors} sensors (WAQI network). Latest reading {updated}. The photo is a typical example of this air level, not a live camera.</div>
 </div>
 </div>""")
 
@@ -176,6 +231,32 @@ def tiles(level):
         for icon, title, text in items
     )
     return h(f"<div style='display:flex;gap:12px;flex-wrap:wrap;margin:14px 0'>{cells}</div>")
+
+
+def area_list(city_sensors):
+    """Every sensor area in the city, worst first, with a coloured bar."""
+    now = pd.Timestamp.now(tz="UTC")
+    rows = ""
+    for _, r in city_sensors.sort_values("pm25_aqi", ascending=False).iterrows():
+        lv = level_for(r["pm25_aqi"])
+        age_h = (now - r["obs_time"]).total_seconds() / 3600
+        age = f"{age_h * 60:.0f} min ago" if age_h < 1 else f"{age_h:.0f} h ago"
+        delayed = " (delayed)" if age_h > STALE_AFTER_H else ""
+        width = min(100.0, r["pm25_aqi"] / 3)  # AQI 300 fills the bar
+        name = str(r["station"]).replace("_", " ").title()
+        rows += (
+            "<div style='display:flex;align-items:center;gap:12px;margin:10px 0;color:#f2f2f2'>"
+            f"<div style='width:170px;flex-shrink:0'><div style='font-weight:600'>{name}</div>"
+            f"<div style='color:#888;font-size:0.8rem'>{age}{delayed}</div></div>"
+            "<div style='flex:1;background:#262626;border-radius:8px;height:14px'>"
+            f"<div style='width:{width:.0f}%;height:14px;border-radius:8px;background:{lv['colour']}'></div></div>"
+            f"<div style='width:56px;text-align:right;font-weight:800;color:{lv['colour']}'>{r['pm25_aqi']:.0f}</div>"
+            "</div>"
+        )
+    return h(
+        "<div style='background:#1d1d1d;border:1px solid #333;border-radius:14px;padding:8px 18px'>"
+        f"{rows}</div>"
+    )
 
 
 def city_strip(summary, selected):
@@ -225,9 +306,10 @@ st.title("Punjab Smog Forecaster")
 st.caption("Is there smog in your city right now, and what will happen next?")
 
 try:
-    sensors = load_sensors()
+    all_data = load_all_sensors()
 except Exception:
-    sensors = pd.DataFrame()
+    all_data = pd.DataFrame()
+sensors = latest_per_station(all_data)
 try:
     forecast = load_forecast()
 except Exception:
@@ -240,7 +322,6 @@ if sensors.empty and forecast.empty:
 summary = pd.DataFrame()
 worst_rows = pd.DataFrame()
 if not sensors.empty:
-    sensors = sensors.assign(city=sensors["city"].str.title())
     summary = sensors.groupby("city").agg(
         aqi=("pm25_aqi", "mean"), sensors=("station_id", "nunique"), updated=("obs_time", "max")
     )
@@ -265,7 +346,20 @@ if city in summary.index:
     )
     st.markdown(tiles(level), unsafe_allow_html=True)
     st.caption("AQI is a score from 0 to 500. Lower is better. Under 50 is clean air, above 150 is bad for everyone.")
-    st.markdown("##### All cities")
+
+    st.markdown("### Last 24 hours")
+    hist = history_series(all_data, city)
+    if len(hist) >= 3:
+        st.altair_chart(history_chart(hist), width="stretch")
+        st.caption("City average per hour. The coloured bands match the air-quality levels. "
+                   "Gaps appear when sensors did not report.")
+    else:
+        st.info("Not enough history yet to draw the chart. It fills up as data is collected.")
+
+    st.markdown(f"### Areas in {city}")
+    st.markdown(area_list(sensors[sensors["city"] == city]), unsafe_allow_html=True)
+
+    st.markdown("### All cities")
     st.markdown(city_strip(summary, city), unsafe_allow_html=True)
 else:
     st.info(f"No fresh sensor reading for {city} in the last {MAX_SENSOR_AGE_H} hours. "
@@ -281,14 +375,6 @@ if not forecast.empty and city.lower() in set(forecast["city"]):
 else:
     st.info("Forecast is not available right now.")
 
-if city in summary.index:
-    with st.expander("Show every sensor in this city"):
-        table = sensors[sensors["city"] == city][["station", "pm25_aqi", "obs_time"]].copy()
-        table["station"] = table["station"].str.replace("_", " ").str.title()
-        table["obs_time"] = table["obs_time"].dt.tz_convert("Asia/Karachi").dt.strftime("%d %b %I:%M %p")
-        table = table.rename(columns={"station": "Area", "pm25_aqi": "AQI", "obs_time": "Updated (Pakistan time)"})
-        st.dataframe(table.sort_values("AQI", ascending=False), hide_index=True)
-
 with st.expander("What is smog and PM2.5?"):
     st.markdown(
         "PM2.5 means tiny particles of dust, smoke and exhaust, about 30 times thinner than a human hair. "
@@ -299,12 +385,14 @@ with st.expander("What is smog and PM2.5?"):
 
 with st.expander("How much can I trust this?"):
     st.markdown(
-        "- **The number at the top** comes from real air-quality sensors, collected every 30 minutes. "
-        "Sensors can be 1 to 3 hours behind and a few may be offline.\n"
+        "- **The numbers** come from real air-quality sensors (WAQI network), collected every 30 minutes. "
+        "Sensors can be 1 to 3 hours behind and a few may be offline. They can differ a little from "
+        "other websites that use other stations.\n"
         "- **The forecast is experimental.** In our first live checks it was not yet better than the free "
         "weather-model forecast, so treat it as a rough guide to the direction of change.\n"
         "- This page is for information. It is not medical advice. If you have a lung or heart condition, "
         "follow your doctor's advice."
     )
 
-st.caption("Data: WAQI sensors and Open-Meteo (CAMS model). Code: github.com/iamkausarhayat/punjab-smog-forecaster")
+st.caption("Data: WAQI (aqicn.org) sensor network and Open-Meteo (CAMS model). "
+           "Code: github.com/iamkausarhayat/punjab-smog-forecaster")
