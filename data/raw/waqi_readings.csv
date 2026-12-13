@@ -479,3 +479,4 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2026-12-13T08:30:31Z,islamabad,street_76,A520123,2026-12-13T08:13:54Z,124,124,48
 2026-12-13T08:30:31Z,faisalabad,gcu,A576601,2026-12-13T07:00:00Z,153,153,58
 2026-12-13T08:30:31Z,faisalabad,ntu,A576625,2026-12-13T07:00:00Z,148,148,91
+2026-12-13T08:33:18Z,islamabad,faisal_avenue,A521242,2026-12-13T08:25:38Z,76,76,23
