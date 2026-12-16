@@ -2230,3 +2230,4 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2026-12-16T06:30:31Z,gujranwala,gcw,A576589,2026-12-16T05:00:00Z,500,320,500
 2026-12-16T06:30:31Z,khanewal,dc_office,A576610,2026-12-16T05:00:00Z,258,258,188
 2026-12-16T06:30:31Z,dera ghazi khan,dc_office,A576595,2026-12-16T05:00:00Z,173,173,147
+2026-12-16T06:31:20Z,lahore,naila_road,A538468,2026-12-16T06:27:38Z,206,206,122
