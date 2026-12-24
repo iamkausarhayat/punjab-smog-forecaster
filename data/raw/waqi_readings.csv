@@ -7274,3 +7274,4 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2026-12-24T11:25:26Z,jhelum,jhelum,A1700890,2026-12-24T10:00:00Z,85,90,85
 2026-12-24T11:25:26Z,vehari,vehari,A1700887,2026-12-24T10:00:00Z,155,155,92
 2026-12-24T11:25:26Z,dera ghazi khan,dc_office,A576595,2026-12-24T09:00:00Z,152,152,81
+2026-12-24T11:30:39Z,lahore,barki_road,A576568,2026-12-24T10:00:00Z,288,288,189
