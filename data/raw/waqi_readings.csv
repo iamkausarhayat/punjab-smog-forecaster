@@ -8231,3 +8231,4 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2026-12-26T05:30:53Z,gujranwala,gcw,A576589,2026-12-26T04:00:00Z,167,167,95
 2026-12-26T05:30:53Z,sargodha,bise,A578257,2026-12-26T04:00:00Z,-,0,0
 2026-12-26T05:30:53Z,dera ghazi khan,dc_office,A576595,2026-12-26T03:00:00Z,168,168,142
+2026-12-26T05:44:47Z,lahore,barki_road,A576568,2026-12-26T04:00:00Z,235,235,232
