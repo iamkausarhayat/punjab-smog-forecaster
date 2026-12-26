@@ -8124,3 +8124,4 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2026-12-25T23:56:16Z,sialkot,dc_office,A576619,2026-12-25T22:00:00Z,93,93,59
 2026-12-25T23:56:16Z,jhang,jhang,A1700899,2026-12-25T22:00:00Z,187,187,108
 2026-12-25T23:56:16Z,dera ghazi khan,dc_office,A576595,2026-12-25T22:00:00Z,200,200,158
+2026-12-26T00:00:45Z,gujranwala,dc_office,A576607,2026-12-25T22:00:00Z,169,169,152
