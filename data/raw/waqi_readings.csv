@@ -11289,3 +11289,4 @@ collected_at_utc,city,station,station_id,obs_time,aqi,pm25_aqi,pm10_aqi
 2027-01-01T08:00:41Z,vehari,vehari,A1700887,2027-01-01T06:00:00Z,227,227,170
 2027-01-01T08:00:41Z,khanewal,dc_office,A576610,2027-01-01T06:00:00Z,418,395,418
 2027-01-01T08:00:41Z,dera ghazi khan,dc_office,A576595,2027-01-01T06:00:00Z,172,172,156
+2027-01-01T08:10:07Z,faisalabad,gcu,A576601,2027-01-01T06:00:00Z,194,194,128
